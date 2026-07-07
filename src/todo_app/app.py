@@ -9,13 +9,29 @@ from todo_app.api import router
 from todo_app.auth import BearerAuthMiddleware
 from todo_app.config import load_settings
 from todo_app.db import create_session_factory
+from todo_app.mcp_server import create_mcp
 
 STATIC_DIR = Path(__file__).parent / "static"
 
 
+class _McpPathNormalizer:
+    """Treat '/mcp' exactly like '/mcp/' so clients configured either way connect."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == "/mcp":
+            scope = dict(scope, path="/mcp/", raw_path=b"/mcp/")
+        await self.app(scope, receive, send)
+
+
 def create_app(*, db_path: str | Path, api_token: str) -> FastAPI:
-    app = FastAPI(title="Todo App")
-    app.state.session_factory = create_session_factory(db_path)
+    session_factory = create_session_factory(db_path)
+    mcp_app = create_mcp(session_factory).http_app(path="/")
+    # the MCP lifespan must be passed to FastAPI or its session manager never starts
+    app = FastAPI(title="Todo App", lifespan=mcp_app.lifespan)
+    app.state.session_factory = session_factory
 
     @app.exception_handler(service.NotFoundError)
     def not_found(_request: Request, exc: service.NotFoundError):
@@ -40,7 +56,9 @@ def create_app(*, db_path: str | Path, api_token: str) -> FastAPI:
         )
 
     app.include_router(router)
+    app.mount("/mcp", mcp_app)
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    app.add_middleware(_McpPathNormalizer)
     app.add_middleware(BearerAuthMiddleware, token=api_token)
     return app
 

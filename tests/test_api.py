@@ -32,6 +32,13 @@ def test_static_root_not_protected(client):
     assert client.get("/").status_code != 401
 
 
+def test_mcp_mounted_and_protected(client):
+    assert client.post("/mcp").status_code == 401
+    # with the token the MCP endpoint itself responds (a protocol-level error is fine,
+    # but 404/405 would mean nothing is mounted there)
+    assert client.post("/mcp", headers=AUTH).status_code not in (401, 404, 405)
+
+
 # --- task CRUD ---
 
 def test_create_and_get_task(client):
